@@ -235,7 +235,7 @@ func (m *OpenAIModel) buildRequest(ctx context.Context, req Request, stream bool
 		Tools:       toOATools(req.Tools),
 		Stream:      stream,
 		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
+		MaxTokens:   ClampMaxTokens(modelName, req.MaxTokens),
 	}
 	data, err := json.Marshal(body)
 	if err != nil {

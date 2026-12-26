@@ -32,14 +32,14 @@ tRPC-Agent-Go（Agent/Runner/Event/Session/Memory/Artifact/ToolSet 分层与审�
 
 - ReAct Agent Loop：模型流式输出 → 工具调用 → 工具结果回填 → 继续推理（含最大轮次限制、模型调用/运行/工具超时预算）；达到最大轮次时可配置 `FinalizationInstruction` 追加一次不带工具的收尾回答
 - 可插拔规划器 `planner`：补充 system 规划指令与响应后处理，内置 ReAct 默认实现
-- 统一模型抽象与多模型接入：`ChatModel` 接口 + OpenAI 兼容流式客户端 + Anthropic Messages API 客户端（`model/anthropic`，支持文本/thinking/工具调用/流式与缓存 token usage）；`model.NewRouter` 按 `GenerationConfig.Model` 路由到不同模型或供应商；可选重试 `model.NewRetrying`、故障转移 `model.NewFallback`（流式在首个有效片段前的错误会切换备用模型）；`schema.Usage` 包含 cached / cache_creation / reasoning token 字段，便于业务侧计费核算
+- 统一模型抽象与多模型接入：`ChatModel` 接口 + OpenAI 兼容流式客户端 + Anthropic Messages API 客户端（`model/anthropic`）+ Ollama 原生 `/api/chat` 客户端（`model/ollama`）；统一供应商工厂 `model/provider`（`provider.Model("openai"|"openai-compatible"|"anthropic"|"ollama", modelName, opts...)`，支持自定义注册）；`model.NewRouter` 按 `GenerationConfig.Model` 路由到不同模型或供应商；可选重试 `model.NewRetrying`、故障转移 `model.NewFallback`（流式在首个有效片段前的错误会切换备用模型）；`schema.Usage` 包含 cached / cache_creation / reasoning token 字段，便于业务侧计费核算；模型上下文限制与 token 预算 `model/limits.go`（内置常见模型窗口/最大输出表，支持自定义注册与解析，`ClampMaxTokens` 与输入/输出预算计算，OpenAI/Anthropic 请求自动钳制 `MaxTokens`）；可选自动裁剪包装 `model.NewTokenTailored`（按上下文窗口裁剪消息并钳制 `MaxTokens`）
 - 工具参数修复：自动处理空参数、Markdown 代码围栏、JSON 前后夹杂说明文字等模型常见输出问题
 - 工具系统：`Tool` / `InvokableTool` / `ToolSet`（静态注册）/ `Registry`，风险等级声明，参数大小限制、超时/UTF-8 安全截断/panic 保护
 - 可选本地工具包 `tool/local`：`read` / `write` / `edit` / `bash`（工作区路径越界与符号链接逃逸校验，可注入沙箱执行器）
 - 人工确认（HITL）：审批策略接口 + 运行快照 + 挂起/恢复（`run.suspended` / `approval.required` / `Resume` / `Discard`），支持 `allow` / `reject` / `always_allow`；恢复时校验快照过期、身份归属与会话历史一致性
 - 运行上下文注入：`agent.RunInfoFromContext(ctx)` 提供 RunID / AppName / SessionID / UserID / Step / ToolCallID / Metadata，工具、策略、钩子从 context 获取身份与业务上下文
 - 事件流：`run.started`、`message.delta`、`reasoning.delta`、`tool.started`、`tool.finished`、`approval.required`、`run.suspended`、`run.resumed`、`context.policy`、`run.completed`、`run.failed`
-- 上下文工程 `contextengine`：token 估算 + Truncate（按条数与 token 预算、避免孤立 tool 消息）/ Offload / Summary 策略链，可观测策略事件
+- 上下文工程 `contextengine`：token 估算 + Truncate（按条数与 token 预算、避免孤立 tool 消息）/ Offload / Summary 策略链，可观测策略事件；可选 `contextengine/tiktoken` 基于 `tiktoken-go/tokenizer` 精确计数（`tiktoken.New(modelName)`，未知模型回退 `cl100k_base`，可注入 `Engine.Counter` 或 `model.TokenTailorConfig.Counter`）
 - 会话与状态 `session`：事件持久化（`message` 事件 → 对话历史）、State 键值、内存实现
 - 记忆 `memory`：Add/Search/Preload/Clear + `EnqueueAutoExtract` 扩展点 + 基于上下文的 `memory_search` / `memory_save` 工具，内存实现
 - 产物 `artifact`：按会话版本化保存，内存实现
@@ -47,7 +47,7 @@ tRPC-Agent-Go（Agent/Runner/Event/Session/Memory/Artifact/ToolSet 分层与审�
 - 工具状态扩展：可选实现 `tool.StateDeltaProvider`，在工具执行成功后声明会话状态变更
 - 监控遥测 `telemetry`：`Recorder` 接口 + `Plugin`（接入 Runner 插件钩子）+ `InMemoryRecorder` 指标聚合（运行/模型/工具次数、错误、耗时、TTFT、token 用量）+ `ErrorKind` 错误分类；Hook 信息补充耗时、首 token 延迟、运行 outcome/usage/步骤数
 - 可选 `telemetry/otel`：基于 OpenTelemetry API 生成 `invoke_agent` / `chat` / `execute_tool` span（含父子关系、GenAI 语义属性、错误状态）与指标 `agent.run.count`、`agent.run.duration`、`agent.errors`、`gen_ai.client.operation.duration`、`gen_ai.client.token.usage`、`gen_ai.server.time_to_first_token`、`agent.tool.duration`；Provider 与 exporter 由业务初始化
-- 生命周期钩子与插件：`plugin.Hooks`（Run / Model / Tool 前后回调，`BeforeTool` 可改写参数或直接返回自定义结果跳过执行，`AfterTool` 可覆盖结果）+ 具名 `plugin.Plugin` 注册（`WithPlugin`、`Registry`、可选 `Closer`）
+- 生命周期钩子与插件：`plugin.Hooks`（Run / Model / Tool 前后回调，`BeforeTool` 可改写参数或直接返回自定义结果跳过执行，`AfterTool` 可覆盖结果；钩子 panic 自动恢复，Before 钩子 panic 转为 `run.failed`，After 钩子 panic 不影响结果）+ 具名 `plugin.Plugin` 注册（`WithPlugin`、`Registry`、可选 `Closer`）
 - 测试辅助 `modelmock`：脚本化模型，支持阻塞取消场景
 
 ## 不包含（由业务项目或可选适配包实现）
@@ -191,6 +191,23 @@ llm = model.NewRetrying(llm, model.RetryConfig{MaxAttempts: 3})
 
 仅对可重试错误（5xx、429、网络错误）重试；4xx 与取消/超时不重试；流式调用只重试建流阶段。
 
+### 精确 Token 计数（可选）
+
+```go
+import (
+	"github.com/why19970628/agent-sdk-go/contextengine/tiktoken"
+	"github.com/why19970628/agent-sdk-go/model"
+)
+
+counter, err := tiktoken.New("gpt-4o") // 未知模型自动回退 cl100k_base
+if err == nil {
+	// 注入到自动裁剪包装，或传给 contextengine.Engine.Counter
+	llm = model.NewTokenTailored(llm, model.TokenTailorConfig{Counter: counter})
+}
+```
+
+`counter.CountTokens(msg)` / `counter.CountTokensRange(msgs, start, end)` 可统计消息列表的精确 token 数。
+
 ### 本地工具与审批配合示例
 
 ```go
@@ -217,14 +234,17 @@ r, _ := runner.New(
 docs/          架构说明、更新记录与 Logo 资源
 schema/        消息、工具调用、用量、JSON Schema 辅助
 event/         事件类型与事件结构
-model/         ChatModel 接口、OpenAI 兼容客户端、Router、重试与故障转移
+model/         ChatModel 接口、OpenAI 兼容客户端、Router、重试与故障转移、模型限制与 TokenTailored 裁剪
 model/anthropic/ Anthropic Messages API 客户端
+model/ollama/  Ollama 原生 /api/chat 客户端
+model/provider/ 统一模型供应商注册与构造工厂
 agent/         Agent 接口与 LLMAgent 配置
 runner/        ReAct 循环、预算、事件流、审批挂起/恢复、取消
 tool/          工具接口、注册表、函数工具
 tool/local/    可选本地工具：read/write/edit/bash
 approval/      审批策略接口、动作、运行快照与内置内存存储
 contextengine/ 上下文策略引擎、Truncate/Offload/Summary、load_storage 工具
+contextengine/tiktoken/ 可选 tiktoken token 计数器
 session/       会话模型与服务接口（内存实现）
 memory/        长期记忆接口（内存实现）
 artifact/      版本化产物接口（内存实现）

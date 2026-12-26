@@ -33,14 +33,17 @@
 | --- | --- |
 | `schema` | 统一消息、工具调用、用量 `Usage`、工具参数 Schema |
 | `event` | 运行事件协议：delta、工具、审批、挂起/恢复、完成/失败 |
-| `model` | `ChatModel` 接口、OpenAI 兼容客户端、路由 `Router`、`APIError`、重试 `RetryModel`、故障转移 `FallbackModel` |
+| `model` | `ChatModel` 接口、OpenAI 兼容客户端、路由 `Router`、`APIError`、重试 `RetryModel`、故障转移 `FallbackModel`、模型上下文限制 `limits`、token 裁剪包装 `TokenTailored` |
 | `model/anthropic` | Anthropic Messages API 客户端（文本/thinking/工具调用/SSE/缓存 token） |
+| `model/ollama` | Ollama 原生 `/api/chat` 客户端（NDJSON 流式、thinking、工具调用与 usage） |
+| `model/provider` | 模型供应商注册表与统一构造工厂（`openai` / `openai-compatible` / `anthropic` / `ollama`，支持 `Register` 扩展） |
 | `agent` | Agent 接口、`LLMAgent`、生成参数；`RunInfo` 通过 context 传递身份与 Metadata |
 | `runner` | ReAct 运行循环、预算、审批挂起恢复、会话提交、技能状态管理 |
 | `tool` | `Tool` / `InvokableTool` / `ToolSet` / `Registry` / `FuncTool` / `StateDeltaProvider` |
 | `tool/local` | 可选本地文件与 bash 工具（带工作区越界校验） |
 | `approval` | 审批策略 `Policy`、动作、运行快照 `RunSnapshot`、`SnapshotStore` 与内存实现 |
 | `contextengine` | 上下文预算与策略链：截断、卸载读取、摘要 |
+| `contextengine/tiktoken` | 可选 tiktoken token 计数器（实现 `contextengine.TokenCounter`，未知模型回退 cl100k_base） |
 | `session` | 会话、事件历史、`State`、`Service` 与内存实现 |
 | `memory` | 长期记忆接口、内存实现与记忆工具 |
 | `artifact` | 版本化产物接口与内存实现 |
@@ -96,8 +99,10 @@ Run(req)
 
 ### 模型层
 - `ChatModel`：自定义模型只需实现 `Generate` 与 `Stream`。
-- 内置 OpenAI 兼容客户端与 Anthropic 客户端；`model.Router` 按请求模型名路由到多个供应商/模型；`FallbackModel` 支持生成与流式（首片段前）故障转移；`RetryModel` 处理可重试错误。
+- 内置 OpenAI 兼容客户端、Anthropic 客户端与 Ollama 原生客户端；`model/provider` 统一按供应商名创建模型并支持可选重试包装与自定义供应商注册；`model.Router` 按请求模型名路由到多个供应商/模型；`FallbackModel` 支持生成与流式（首片段前）故障转移；`RetryModel` 处理可重试错误。
 - `schema.Usage` 包含输入/输出/总 token，以及缓存读、缓存写、推理 token，供业务侧计费与成本分析。
+- 模型限制与 token 预算：`model/limits.go` 内置常见模型上下文窗口与最大输出表，支持自定义注册（`RegisterContextWindow` / `RegisterMaxOutputTokens`）与最长前缀解析；提供 `ClampMaxTokens` 与输入/输出 token 预算计算公式（协议开销、输出预留、安全余量与输入下限）。OpenAI 与 Anthropic 客户端构建请求时自动钳制 `MaxTokens`。
+- 自动裁剪包装：`model.NewTokenTailored(inner, TokenTailorConfig)` 在 `Generate` / `Stream` 前按模型窗口计算输入预算，调用 `contextengine.TrimMessages` 保留 system 与最近消息并跳过孤立 tool 消息，同时钳制 `MaxTokens`；可通过 `OnTailored` 观测裁剪前后消息条数。
 
 ### 工具与审批
 - 工具只接收 `ctx` 与 JSON 参数；身份、用户、租户等必须从 `agent.RunInfoFromContext(ctx)` 获取，禁止由模型参数传递。
@@ -106,6 +111,8 @@ Run(req)
 
 ### 上下文工程
 - `contextengine.Engine` 由策略链组成：`TruncatePolicy`（按条数与 token 预算裁剪，跳过孤立 tool 消息）、`OffloadPolicy` + `OffloadStore`、`SummaryPolicy`。
+- 裁剪基础能力以公开函数 `contextengine.CountMessages` / `TrimMessages` 暴露，模型层 `TokenTailored` 与业务侧可复用同一套 token 估算与裁剪逻辑。
+- 默认使用无依赖的 `HeuristicCounter`；需要精确计数时可引入可选包 `contextengine/tiktoken`（`tiktoken.New(modelName)`），实现 `contextengine.TokenCounter` 并注入 `Engine.Counter` 或 `model.TokenTailorConfig.Counter`。
 - 每次模型请求前重新构建上下文并产生 `context.policy` 事件，便于观测裁剪行为。
 
 ### 技能系统
@@ -114,7 +121,7 @@ Run(req)
 - 默认把已加载正文注入 system prompt；可切换为材料化到工具结果以稳定 system prompt（利于缓存），历史缺少对应工具结果时自动回退。
 
 ### 插件与监控
-- `plugin.Hooks` 提供 Run / Model / Tool 前后钩子，After 钩子可读取耗时、TTFT、outcome、usage 等字段。
+- `plugin.Hooks` 提供 Run / Model / Tool 前后钩子，After 钩子可读取耗时、TTFT、outcome、usage 等字段；钩子 panic 会被 Runner 捕获，Before 钩子 panic 转为错误并结束运行（`run.failed`），After 钩子 panic 被忽略不影响结果。
 - 监控通过 `telemetry.Plugin` 将钩子转换为 `Recorder` 记录；`InMemoryRecorder` 适合单机/测试，`telemetry/otel` 输出 span 与指标，Provider/exporter 由业务初始化。
 - 默认不采集 prompt 或工具参数，避免泄露敏感信息。
 
@@ -130,13 +137,16 @@ agent-sdk-go/
 ├── schema/               统一数据结构与用量
 ├── event/                事件定义
 ├── model/                模型抽象、OpenAI 兼容、Router、重试/故障转移
-│   └── anthropic/        Anthropic 客户端
+│   ├── anthropic/        Anthropic 客户端
+│   ├── ollama/           Ollama 原生客户端
+│   └── provider/         模型供应商注册与工厂
 ├── agent/                Agent 与运行身份上下文
 ├── runner/               ReAct 循环、审批恢复、技能状态
 ├── tool/                 工具协议与注册表
 │   └── local/            本地工具包（可选）
 ├── approval/             审批策略与快照
 ├── contextengine/        上下文策略引擎
+│   └── tiktoken/         可选 tiktoken token 计数器
 ├── session/              会话与状态
 ├── memory/               长期记忆与工具
 ├── artifact/             版本化产物

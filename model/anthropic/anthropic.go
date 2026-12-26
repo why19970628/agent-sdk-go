@@ -172,6 +172,11 @@ func (c *Client) buildRequest(req model.Request, stream bool) apiRequest {
 	if req.MaxTokens != nil && *req.MaxTokens > 0 {
 		maxTokens = *req.MaxTokens
 	}
+	if name != "" {
+		if clamped := model.ClampMaxTokens(name, &maxTokens); clamped != nil && *clamped > 0 {
+			maxTokens = *clamped
+		}
+	}
 	system, messages := buildMessages(req.Messages)
 	tools := make([]apiTool, 0, len(req.Tools))
 	for _, t := range req.Tools {

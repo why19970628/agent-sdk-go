@@ -10,6 +10,18 @@
 ### Added
 - 新增 `docs/` 文档目录：架构说明、更新记录与项目 Logo。
 - README 增加项目 Logo、文档入口与维护说明。
+- 新增 Ollama 原生协议客户端 `model/ollama`：`/api/chat`、NDJSON 流式、thinking、工具调用、usage 与 `OLLAMA_HOST` 默认地址。
+- 新增模型供应商工厂 `model/provider`：`provider.Model(providerName, modelName, opts...)`，内置 `openai` / `openai-compatible` / `anthropic` / `ollama`，支持 `Register` 自定义供应商与可选重试包装。
+- 补充 Ollama 与 Provider 单元测试及架构/文档更新。
+- 新增模型上下文限制与 token 预算（对齐 tRPC-Agent-Go `model/internal` 能力）：`model/limits.go` 内置常见模型上下文窗口/最大输出表，提供 `RegisterContextWindow`、`RegisterMaxOutputTokens`、`LookupContextWindow` / `ResolveContextWindow`、`LookupMaxOutputTokens` / `ResolveMaxOutputTokens`、`ClampMaxTokens`，以及 `CalculateMaxInputTokens` / `CalculateMaxInputTokensWithParams` / `CalculateMaxOutputTokens` / `CalculateMaxOutputTokensWithParams` 预算计算。
+- 新增模型请求自动裁剪包装 `model.NewTokenTailored(inner, TokenTailorConfig)`：按模型上下文窗口计算输入预算并裁剪消息（保留 system 与最近消息、跳过孤立 tool 消息），同时自动钳制 `MaxTokens`，支持 `OnTailored` 回调。
+- 新增公开上下文裁剪工具 `contextengine.CountMessages` 与 `contextengine.TrimMessages`。
+- `model/openai.go` 与 `model/anthropic` 构建请求时自动对 `MaxTokens` 执行 `ClampMaxTokens` 钳制。
+- Runner 生命周期钩子增加 panic 恢复：Before 钩子 panic 转为错误并发出 `run.failed`，After 钩子 panic 不影响运行结果。
+- 新增可选 token 计数扩展包 `contextengine/tiktoken`（迁移自 tRPC-Agent-Go `model/tiktoken`）：基于 `tiktoken-go/tokenizer` 实现 `contextengine.TokenCounter`，提供 `New`（未知模型回退 `cl100k_base`）、`Count`（编码失败回退启发式估算）、`CountTokens` 与 `CountTokensRange`；可直接注入 `model.TokenTailorConfig.Counter` 或 `contextengine.Engine.Counter` 提升 token 估算精度。
+
+### Changed
+- `go.mod` 引入可选依赖 `github.com/tiktoken-go/tokenizer v0.7.0`（仅 `contextengine/tiktoken` 使用，核心包保持零第三方依赖）。
 
 ## [v0.6] - 2026-12-26
 

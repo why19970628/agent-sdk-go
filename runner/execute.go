@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/why19970628/agent-sdk-go/agent"
@@ -253,13 +254,25 @@ func hookRunContext(ctx context.Context, info *plugin.RunInfo) context.Context {
 	})
 }
 
+// runHook 执行单个钩子并把 panic 转为 error，避免业务钩子异常拖垮整个运行。
+func runHook(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("插件钩子 panic: %v", r)
+		}
+	}()
+	return fn()
+}
+
 func (r *Runner) beforeRun(ctx context.Context, info *plugin.RunInfo) error {
 	ctx = hookRunContext(ctx, info)
 	for _, h := range r.hooks {
-		if h.BeforeRun != nil {
-			if err := h.BeforeRun(ctx, info); err != nil {
-				return err
-			}
+		if h.BeforeRun == nil {
+			continue
+		}
+		hook := h
+		if err := runHook(func() error { return hook.BeforeRun(ctx, info) }); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -268,19 +281,26 @@ func (r *Runner) beforeRun(ctx context.Context, info *plugin.RunInfo) error {
 func (r *Runner) afterRun(ctx context.Context, info *plugin.RunInfo, err error) {
 	ctx = hookRunContext(ctx, info)
 	for _, h := range r.hooks {
-		if h.AfterRun != nil {
-			h.AfterRun(ctx, info, err)
+		if h.AfterRun == nil {
+			continue
 		}
+		hook := h
+		_ = runHook(func() error {
+			hook.AfterRun(ctx, info, err)
+			return nil
+		})
 	}
 }
 
 func (r *Runner) beforeModel(ctx context.Context, a *loopArgs, req *model.Request) error {
 	info := &plugin.ModelInfo{RunID: a.runID, Step: a.step, Request: req}
 	for _, h := range r.hooks {
-		if h.BeforeModel != nil {
-			if err := h.BeforeModel(ctx, info); err != nil {
-				return err
-			}
+		if h.BeforeModel == nil {
+			continue
+		}
+		hook := h
+		if err := runHook(func() error { return hook.BeforeModel(ctx, info) }); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -295,9 +315,14 @@ func (r *Runner) afterModel(ctx context.Context, a *loopArgs, req *model.Request
 		TimeToFirstToken: ttft,
 	}
 	for _, h := range r.hooks {
-		if h.AfterModel != nil {
-			h.AfterModel(ctx, info, resp, err)
+		if h.AfterModel == nil {
+			continue
 		}
+		hook := h
+		_ = runHook(func() error {
+			hook.AfterModel(ctx, info, resp, err)
+			return nil
+		})
 	}
 }
 
@@ -307,7 +332,13 @@ func (r *Runner) beforeTool(ctx context.Context, a *loopArgs, tc schema.ToolCall
 		if h.BeforeTool == nil {
 			continue
 		}
-		res, err := h.BeforeTool(ctx, info)
+		hook := h
+		var res *plugin.BeforeToolResult
+		err := runHook(func() error {
+			var hookErr error
+			res, hookErr = hook.BeforeTool(ctx, info)
+			return hookErr
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -324,7 +355,13 @@ func (r *Runner) afterTool(ctx context.Context, a *loopArgs, tc schema.ToolCall,
 		if h.AfterTool == nil {
 			continue
 		}
-		out, err := h.AfterTool(ctx, info, res, execErr)
+		hook := h
+		var out *plugin.AfterToolResult
+		err := runHook(func() error {
+			var hookErr error
+			out, hookErr = hook.AfterTool(ctx, info, res, execErr)
+			return hookErr
+		})
 		if err != nil {
 			if res == nil {
 				res = &schema.ToolResult{}
