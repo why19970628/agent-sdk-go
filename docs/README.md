@@ -6,6 +6,8 @@
 
 | 文档 | 说明 |
 | --- | --- |
+| [README.md](../README.md) | 英文项目说明（快速开始、核心特性、架构概览） |
+| [README.zh_CN.md](../README.zh_CN.md) | 中文项目说明 |
 | [architecture.md](./architecture.md) | 整体架构、核心分层、运行流程、审批/技能/上下文/监控/多模型设计、扩展点与边界 |
 | [changelog.md](./changelog.md) | 版本更新记录（Keep a Changelog 风格） |
 | [assets/logo.svg](./assets/logo.svg) | 项目 Logo |

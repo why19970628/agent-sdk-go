@@ -19,6 +19,7 @@
 - `model/openai.go` 与 `model/anthropic` 构建请求时自动对 `MaxTokens` 执行 `ClampMaxTokens` 钳制。
 - Runner 生命周期钩子增加 panic 恢复：Before 钩子 panic 转为错误并发出 `run.failed`，After 钩子 panic 不影响运行结果。
 - 新增可选 token 计数扩展包 `contextengine/tiktoken`（迁移自 tRPC-Agent-Go `model/tiktoken`）：基于 `tiktoken-go/tokenizer` 实现 `contextengine.TokenCounter`，提供 `New`（未知模型回退 `cl100k_base`）、`Count`（编码失败回退启发式估算）、`CountTokens` 与 `CountTokensRange`；可直接注入 `model.TokenTailorConfig.Counter` 或 `contextengine.Engine.Counter` 提升 token 估算精度。
+- 重构 `README.md` 为英文主文档，格式参考 tRPC-Agent-Go（居中 Logo、语言切换、徽章、使用场景、核心特性表格、目录、快速开始、架构概览、贡献与致谢），并新增中文版 `README.zh_CN.md`。
 
 ### Changed
 - `go.mod` 引入可选依赖 `github.com/tiktoken-go/tokenizer v0.7.0`（仅 `contextengine/tiktoken` 使用，核心包保持零第三方依赖）。
