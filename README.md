@@ -1,6 +1,10 @@
-# agent-sdk-go
+<p align="center">
+  <img src="docs/assets/logo.svg" width="140" height="140" alt="agent-sdk-go logo">
+</p>
 
-轻量、无重框架依赖的通用 Go Agent SDK，供多个业务方复用。
+<h1 align="center">agent-sdk-go</h1>
+
+<p align="center">轻量、无重框架依赖的通用 Go Agent SDK，供多个业务方复用。</p>
 
 设计上参考了 baby-agent（手写 ReAct 循环、上下文策略、本地工具与确认）、
 eino / ai-mechanic（Runner 预算、事件协议、中断恢复、安全与可观测边界）和
@@ -8,6 +12,14 @@ tRPC-Agent-Go（Agent/Runner/Event/Session/Memory/Artifact/ToolSet 分层与审�
 但**不引入它们的代码或依赖**，只保留最小通用内核。
 
 当前版本：v0.6（核心包零第三方依赖，`go 1.24.6`；可选 `telemetry/otel` 适配使用 OpenTelemetry API）。
+
+## 文档
+
+- [架构说明](docs/architecture.md)：分层结构、运行流程、审批挂起恢复、技能/上下文/监控/多模型设计与扩展点
+- [更新记录](docs/changelog.md)：版本变更历史
+- [文档索引](docs/README.md)：文档导航与维护约定
+
+> **维护约定**：每次功能性更新都需要在 [docs/changelog.md](docs/changelog.md) 补充记录；涉及架构、模块边界或核心流程的变更，同步更新 [docs/architecture.md](docs/architecture.md)。
 
 ## 通用 SDK 定位
 
@@ -202,6 +214,7 @@ r, _ := runner.New(
 ## 包结构
 
 ```text
+docs/          架构说明、更新记录与 Logo 资源
 schema/        消息、工具调用、用量、JSON Schema 辅助
 event/         事件类型与事件结构
 model/         ChatModel 接口、OpenAI 兼容客户端、Router、重试与故障转移
